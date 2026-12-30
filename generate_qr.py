@@ -1,15 +1,12 @@
+import os
 import qrcode
 
-if st.button("Generate QR Code"):
+
+def create_event_qr(event_name: str, base_url: str = "http://localhost:8501") -> str:
+    """Generate and save a QR code PNG for the given event name."""
     os.makedirs("qrcodes", exist_ok=True)
-
-    url = f"http://localhost:8501/?event={event_name}"
-
+    url = f"{base_url.rstrip('/')}/?event={event_name}"
     img = qrcode.make(url)
-    qr_path = f"qrcodes/{event_name}.png"
-
+    qr_path = os.path.join("qrcodes", f"{event_name}.png")
     img.save(qr_path)
-
-    st.success("QR Code Generated Successfully!")
-
-    st.image(qr_path, caption="Event QR Code")app.py
+    return qr_path

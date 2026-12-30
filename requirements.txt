@@ -6,3 +6,4 @@ insightface
 onnxruntime
 Pillow
 cloudinary
+requests

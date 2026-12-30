@@ -1,144 +1,140 @@
-
-
-from PIL import Image
 import io
-import subprocess
-import streamlit as st
 import os
-import qrcode
 import requests
-import subprocess
-import cloudinary
+import streamlit as st
+from PIL import Image
 import cloudinary.uploader
-import cloudinary.api
-import cloudinary_config
 
-cloudinary.config(
-    cloud_name="dr9a7in2",
-    api_key="248759673993831",
-    api_secret="JoxkdcbtmUUkXeUsmasR7yKXwNI"
+import cloudinary_config  # noqa: F401 - configures Cloudinary on import
+from face_match import DEFAULT_THRESHOLD, find_matching_photos, load_face_analyzer
+from generate_qr import create_event_qr
+
+APP_BASE_URL = os.getenv(
+    "APP_BASE_URL",
+    "https://aievent-9r4td9pqyvrc4z59kf7imy.streamlit.app",
 )
 
 st.set_page_config(page_title="AI Event Photo Finder", page_icon="📸")
-
 st.title("📸 AI Event Photo Finder")
-event = st.query_params.get("event", "")
 
-# Event Name
-if event == "":
-    event_name = st.text_input("Enter Event Name")
 
-# Upload Event Photos
-if event=="":
+@st.cache_resource
+def get_face_analyzer():
+    return load_face_analyzer()
+
+
+query_event = st.query_params.get("event", "").strip()
+
+if query_event == "":
+    # Organizer Mode
+    event_name = st.text_input("Enter Event Name").strip()
+
     uploaded_files = st.file_uploader(
-    "Upload Event Photos",
-    type=["jpg", "jpeg", "png"],
-    accept_multiple_files=True
-)
+        "Upload Event Photos",
+        type=["jpg", "jpeg", "png"],
+        accept_multiple_files=True,
+    )
 
-# Upload Button
-if event=="":
     if st.button("Upload"):
-        st.write("Uploaded button clicked")
-        if event_name == "":
+        if not event_name:
             st.error("Please enter event name")
         elif not uploaded_files:
             st.error("Please upload photos")
         else:
             uploaded_urls = []
-            for file in uploaded_files:
-                image = Image.open(file)
-                buffer = io.BytesIO()
-                image.save(
-                    buffer,
-                    format="JPEG",
-                    quality=75,
-                    optimize=True
-                    )
+            with st.spinner("Uploading photos to Cloudinary..."):
+                for file in uploaded_files:
+                    image = Image.open(file).convert("RGB")
+                    buffer = io.BytesIO()
+                    image.save(buffer, format="JPEG", quality=75, optimize=True)
+                    buffer.seek(0)
 
-            buffer.seek(0)
-  
-            result = cloudinary.uploader.upload(
-                buffer,
-                folder=event_name
-            )
-           
-                
+                    result = cloudinary.uploader.upload(buffer, folder=event_name)
+                    uploaded_urls.append(result["secure_url"])
 
-            uploaded_urls.append(result["secure_url"])
+            st.session_state["uploaded_urls"] = uploaded_urls
+            st.success(f"{len(uploaded_urls)} photo(s) uploaded successfully to Cloudinary!")
 
-        st.session_state["uploaded_urls"] = uploaded_urls
-
-        st.success("Photos Uploaded Successfully to Cloudinary!")
-# QR Code
-if event == "":
     if st.button("Generate QR Code"):
-        os.makedirs("qrcodes", exist_ok=True)
+        if not event_name:
+            st.error("Please enter event name before generating a QR code")
+        else:
+            qr_path = create_event_qr(event_name, base_url=APP_BASE_URL)
+            st.success("QR Code Generated Successfully!")
+            st.write(f"Event Link: `{APP_BASE_URL.rstrip('/')}/?event={event_name}`")
+            st.image(qr_path, caption=f"QR Code for {event_name}")
 
-        url = f"https://aievent-h73cwd74dkwumvhmlemrhu.streamlit.app/?event={event_name}"
+    if "uploaded_urls" in st.session_state and st.session_state["uploaded_urls"]:
+        st.subheader("Uploaded Photos")
+        for url in st.session_state["uploaded_urls"]:
+            st.image(url, width=250)
 
-        img = qrcode.make(url)
+    if event_name:
+        st.info(f"Guest view preview: {APP_BASE_URL.rstrip('/')}/?event={event_name}")
+else:
+    event_name = query_event
+    st.info(f"Event: **{event_name}**")
 
-        qr_path = os.path.join("qrcodes", f"{event_name}.png")
+    # Guest Selfie Section (only shown when scanned via ?event=<name>)
+    st.header("🤳 Guest Selfie Upload")
 
-        img.save(qr_path)
-
-        st.success("QR Code Generated Successfully!")
-        st.image(qr_path)
-
-# Guest Selfie
-st.header("🤳 Guest Selfie Upload")
-
-selfie = st.file_uploader(
-    "Upload Your Selfie",
-    type=["jpg", "jpeg", "png"],
-    key="selfie"
-)
-
-if selfie is not None:
-    os.makedirs("selfies", exist_ok=True)
-
-    selfie_path = os.path.join("selfies", selfie.name)
-
-    with open(selfie_path, "wb") as f:
-        f.write(selfie.getbuffer())
-
-    st.success("Selfie Uploaded Successfully!")
-    # st.image(selfie)
-    
-# Find My Photos
-if st.button("Find My Photos"):
-
-    result = subprocess.run(
-        ["python", "face_match.py",event_name],
-        capture_output=True,
-        text=True
+    selfie = st.file_uploader(
+        "Upload Your Selfie",
+        type=["jpg", "jpeg", "png"],
+        key="selfie",
     )
 
-    st.text(result.stdout)
+    selfie_path = None
+    if selfie is not None:
+        os.makedirs("selfies", exist_ok=True)
+        selfie_path = os.path.join("selfies", selfie.name)
+        with open(selfie_path, "wb") as f:
+            f.write(selfie.getbuffer())
+        st.success("Selfie Uploaded Successfully!")
+        st.image(selfie, width=250)
 
-    if os.path.exists("matched.txt"):
+    threshold = st.slider(
+        "Face Match Sensitivity (lower = more matches, higher = stricter)",
+        min_value=0.25,
+        max_value=0.75,
+        value=DEFAULT_THRESHOLD,
+        step=0.05,
+    )
 
-        with open("matched.txt", "r") as f:
-            photos = f.read().splitlines()
+    if st.button("Find My Photos"):
+        if not selfie_path:
+            st.error("Please upload your selfie first.")
+        else:
+            with st.spinner("Scanning event photos for your face..."):
+                analyzer = get_face_analyzer()
+                matched_photos, error = find_matching_photos(
+                    event_name=event_name,
+                    selfie_path=selfie_path,
+                    threshold=threshold,
+                    analyzer=analyzer,
+                )
 
-        if len(photos) > 0:
+            if error:
+                st.error(error)
+            elif matched_photos:
+                st.session_state["matched_photos"] = matched_photos
+            else:
+                st.session_state["matched_photos"] = []
+                st.warning("No matching photos found. Try lowering the sensitivity slider.")
 
-            st.success("Matched Photos")
-            for photo in photos:
-                st.image(photo, caption="Matched Photo", width=300)
+    if "matched_photos" in st.session_state and st.session_state["matched_photos"]:
+        st.success(f"Found {len(st.session_state['matched_photos'])} Matched Photo(s)")
+        for idx, photo in enumerate(st.session_state["matched_photos"]):
+            try:
+                resp = requests.get(photo, timeout=15)
+                resp.raise_for_status()
+                st.image(resp.content, caption="Matched Photo", width=300)
                 st.download_button(
                     label="Download Photo",
-                    data=requests.get(photo).content,
-                    file_name="matched_photo.jpg",
-                    mime="image/jpeg"
-                    )
-
-        else:
-            st.warning("No matching photos found.")
-if "uploaded_urls" in st.session_state:
-
-    st.subheader("Uploaded Photos")
-
-    for url in st.session_state["uploaded_urls"]:
-        st.image(url, width=250)
+                    data=resp.content,
+                    file_name=os.path.basename(photo) or f"matched_photo_{idx + 1}.jpg",
+                    mime="image/jpeg",
+                    key=f"dl_{idx}_{photo}",
+                )
+            except requests.RequestException:
+                st.image(photo, caption="Matched Photo", width=300)
