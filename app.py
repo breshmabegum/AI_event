@@ -103,6 +103,10 @@ else:
 
         st.image(selfie_bytes, caption="Your Selfie", width=200)
 
+        refresh_clicked = st.button("🔄 Check for New Photos")
+        if refresh_clicked:
+            st.session_state.pop("last_match_key", None)
+
         cache_key = (event_name, selfie_hash, threshold)
         if st.session_state.get("last_match_key") != cache_key:
             with st.spinner("Finding your photos automatically..."):
