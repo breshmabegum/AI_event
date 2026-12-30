@@ -6,7 +6,6 @@ import cloudinary.uploader
 
 import cloudinary_config  # noqa: F401 - configures Cloudinary on import
 from generate_qr import create_event_qr
-from guest_ui import render_guest_view
 
 APP_BASE_URL = os.getenv(
     "APP_BASE_URL",
@@ -18,6 +17,8 @@ st.set_page_config(page_title="AI Event Photo Finder", page_icon="📸")
 query_event = st.query_params.get("event", "").strip()
 
 if query_event != "":
+    from guest_ui import render_guest_view
+
     st.title("📸 AI Event Photo Finder")
     render_guest_view(query_event)
 else:

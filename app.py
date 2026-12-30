@@ -6,7 +6,6 @@ import cloudinary.uploader
 
 import cloudinary_config  # noqa: F401 - configures Cloudinary on import
 from generate_qr import create_event_qr
-from guest_ui import render_guest_view
 
 APP_BASE_URL = os.getenv(
     "APP_BASE_URL",
@@ -64,4 +63,6 @@ if query_event == "":
     if event_name:
         st.info(f"Guest view preview: {APP_BASE_URL.rstrip('/')}/?event={event_name}")
 else:
+    from guest_ui import render_guest_view
+
     render_guest_view(query_event)
