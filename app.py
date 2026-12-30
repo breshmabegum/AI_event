@@ -1,3 +1,4 @@
+import hashlib
 import io
 import os
 import requests
@@ -84,15 +85,6 @@ else:
         key="selfie",
     )
 
-    selfie_path = None
-    if selfie is not None:
-        os.makedirs("selfies", exist_ok=True)
-        selfie_path = os.path.join("selfies", selfie.name)
-        with open(selfie_path, "wb") as f:
-            f.write(selfie.getbuffer())
-        st.success("Selfie Uploaded Successfully!")
-        st.image(selfie, width=250)
-
     threshold = st.slider(
         "Face Match Sensitivity (lower = more matches, higher = stricter)",
         min_value=0.25,
@@ -101,11 +93,19 @@ else:
         step=0.05,
     )
 
-    if st.button("Find My Photos"):
-        if not selfie_path:
-            st.error("Please upload your selfie first.")
-        else:
-            with st.spinner("Scanning event photos for your face..."):
+    if selfie is not None:
+        selfie_bytes = selfie.getvalue()
+        selfie_hash = hashlib.md5(selfie_bytes).hexdigest()
+        os.makedirs("selfies", exist_ok=True)
+        selfie_path = os.path.join("selfies", selfie.name)
+        with open(selfie_path, "wb") as f:
+            f.write(selfie_bytes)
+
+        st.image(selfie_bytes, caption="Your Selfie", width=200)
+
+        cache_key = (event_name, selfie_hash, threshold)
+        if st.session_state.get("last_match_key") != cache_key:
+            with st.spinner("Finding your photos automatically..."):
                 analyzer = get_face_analyzer()
                 matched_photos, error = find_matching_photos(
                     event_name=event_name,
@@ -114,27 +114,37 @@ else:
                     analyzer=analyzer,
                 )
 
-            if error:
-                st.error(error)
-            elif matched_photos:
-                st.session_state["matched_photos"] = matched_photos
-            else:
-                st.session_state["matched_photos"] = []
-                st.warning("No matching photos found. Try lowering the sensitivity slider.")
+            st.session_state["last_match_key"] = cache_key
+            st.session_state["match_error"] = error
+            st.session_state["matched_images"] = []
 
-    if "matched_photos" in st.session_state and st.session_state["matched_photos"]:
-        st.success(f"Found {len(st.session_state['matched_photos'])} Matched Photo(s)")
-        for idx, photo in enumerate(st.session_state["matched_photos"]):
-            try:
-                resp = requests.get(photo, timeout=15)
-                resp.raise_for_status()
-                st.image(resp.content, caption="Matched Photo", width=300)
-                st.download_button(
-                    label="Download Photo",
-                    data=resp.content,
-                    file_name=os.path.basename(photo) or f"matched_photo_{idx + 1}.jpg",
-                    mime="image/jpeg",
-                    key=f"dl_{idx}_{photo}",
-                )
-            except requests.RequestException:
-                st.image(photo, caption="Matched Photo", width=300)
+            if matched_photos:
+                loaded_images = []
+                for photo_url in matched_photos:
+                    try:
+                        resp = requests.get(photo_url, timeout=15)
+                        resp.raise_for_status()
+                        loaded_images.append((photo_url, resp.content))
+                    except requests.RequestException:
+                        loaded_images.append((photo_url, None))
+                st.session_state["matched_images"] = loaded_images
+
+        if st.session_state.get("match_error"):
+            st.error(st.session_state["match_error"])
+        elif st.session_state.get("matched_images"):
+            matched_images = st.session_state["matched_images"]
+            st.success(f"Found {len(matched_images)} Matched Photo(s)")
+            for idx, (photo_url, img_bytes) in enumerate(matched_images):
+                if img_bytes:
+                    st.image(img_bytes, caption="Matched Photo", width=300)
+                    st.download_button(
+                        label="Download Photo",
+                        data=img_bytes,
+                        file_name=os.path.basename(photo_url) or f"matched_photo_{idx + 1}.jpg",
+                        mime="image/jpeg",
+                        key=f"dl_{idx}_{photo_url}",
+                    )
+                else:
+                    st.image(photo_url, caption="Matched Photo", width=300)
+        else:
+            st.warning("No matching photos found. Try lowering the sensitivity slider.")

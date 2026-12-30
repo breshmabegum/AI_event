@@ -9,7 +9,7 @@ from insightface.app import FaceAnalysis
 
 import cloudinary_config  # noqa: F401 - configures Cloudinary on import
 
-DEFAULT_THRESHOLD = 0.45
+DEFAULT_THRESHOLD = 0.40
 
 
 def load_face_analyzer() -> FaceAnalysis:
